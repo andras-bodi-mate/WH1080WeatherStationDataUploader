@@ -40,6 +40,25 @@ class Device:
         "NNW",
     )
 
+    def unpackSignedShort(buffer: bytes | bytearray) -> int:
+        """
+        The sign bits of signed values are stored at the most significant bit,
+        so a signed short would be stored in two bytes as LLLLLLLL MMMMMMMS
+        L is the least significant byte
+        M is the most significant byte
+        S is the sign bit
+        """
+
+        if len(buffer) != 2:
+            raise ValueError("buffer must be exactly 2 bytes long")
+
+        signBit = buffer[1] >> 7
+        unsignedValue = struct.unpack("<H", bytes((buffer[0], buffer[1] & 0x7F)))[0]
+        if signBit:
+            return -unsignedValue
+        else:
+            return unsignedValue
+
     @staticmethod
     def getDewPoint(temperature: float, humidity: float) -> float:
         """
@@ -92,8 +111,11 @@ class Device:
     def __exit__(self, _exc_type, _exc_value, _traceback):
         self.device.close()
 
-    def getSeaLevelAirPressure(self, airPressure, temperature) -> float:
-        """Calculate sea level pressure from relative pressure in kPa and temperature in celsius using
+    def getSeaLevelAirPressure(self, absoluteAirPressure, temperature) -> float:
+        """
+        Calculate what the air pressure would be at sea level
+        based off of the absolute air pressure (in kPa) at the device's height
+        and the temperature in celsius using:
 
         P0 = P * exp((M * g * h) / (R * T))
 
@@ -108,7 +130,7 @@ class Device:
 
         Air pressure is in kPa.
         """
-        return airPressure * math.exp(
+        return absoluteAirPressure * math.exp(
             (0.0289644 * 9.8069 * self.altitude)
             / (8.31446261815324 * (temperature + 273.15))
         )
@@ -163,12 +185,11 @@ class Device:
 
         # Indoor information
         indoorHumidity = currentBlock[1]
-        # temperature is encoded in a 2 byte signed short starting at byte 2
-        indoorTemperature = struct.unpack("<h", currentBlock[2:4])[0] * 0.1
+        indoorTemperature = Device.unpackSignedShort(currentBlock[2:4]) * 0.1
 
         # Outdoor information
         outdoorHumidity = currentBlock[4]
-        outdoorTemperature = struct.unpack("<h", currentBlock[5:7])[0] * 0.1
+        outdoorTemperature = Device.unpackSignedShort(currentBlock[5:7]) * 0.1
 
         # Absolute air pressure is encoded in an unsigned short int starting at byte 7
         # that we multiply by 0.1 to find the absolute pressure
@@ -238,7 +259,8 @@ class Device:
                     f"wind direction: {Device.windDirections[windDirection]},",
                     f"rain since last update: {rainSinceLastUpdate:2.1f},",
                     f"total rain since weather station reset: {allTimeRain:3.1f},",
-                    f"air pressure at sea level: {seaLevelAirPressure:4.1f}",
+                    f"absolute air pressure at location: {absoluteAirPressure:4.1f}",
+                    f"air pressure at sea level (relative pressure): {seaLevelAirPressure:4.1f}",
                 ]
             )
         )
